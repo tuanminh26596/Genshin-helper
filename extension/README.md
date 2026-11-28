@@ -25,7 +25,11 @@ Manifest V3 extension for **Google Chrome**, **Microsoft Edge**, **Brave**, and 
 2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on**, and select `extension/manifest.json`.
 3. Open the HoYoLAB Interactive Map and pin the extension to the toolbar.
 
-The Firefox add-on ID is `genshin-helper@tuannm26596.github.io` (declared in
+Firefox MV3 treats `host_permissions` as optional. After loading, check the
+add-on's permissions and allow access to the HoYoLAB map sites if sync does not
+start. `activeTab` is used only for diagnostic viewport capture.
+
+The Firefox add-on ID is `genshin-helper@tuanminh26596.github.io` (declared in
 `browser_specific_settings.gecko.id`). Firefox uses `background.scripts`; Chromium
 uses `background.service_worker`, so the same `extension/` directory works in both.
 
@@ -53,6 +57,10 @@ Tiện ích mở rộng Manifest V3 cho **Google Chrome**, **Microsoft Edge**, *
 2. Mở `about:debugging#/runtime/this-firefox`, chọn **Load Temporary Add-on** và trỏ tới `extension/manifest.json`.
 3. Mở HoYoLAB Interactive Map và ghim extension lên thanh công cụ.
 
-Firefox dùng add-on ID `genshin-helper@tuannm26596.github.io` (khai báo trong
+Firefox MV3 xem `host_permissions` là tùy chọn. Sau khi tải extension, kiểm tra
+quyền của add-on và cho phép truy cập các trang bản đồ HoYoLAB nếu đồng bộ
+không tự chạy. `activeTab` chỉ dùng để chụp viewport chẩn đoán.
+
+Firefox dùng add-on ID `genshin-helper@tuanminh26596.github.io` (khai báo trong
 `browser_specific_settings.gecko.id`). Firefox dùng `background.scripts`, Chromium
 dùng `background.service_worker`, nên cùng thư mục `extension/` chạy được trên cả hai.

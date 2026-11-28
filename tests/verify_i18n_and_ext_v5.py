@@ -103,7 +103,7 @@ def verify_extension_i18n_and_manifest() -> None:
 
     # Firefox port: one directory, both background models, stable Gecko add-on ID.
     gecko = manifest.get("browser_specific_settings", {}).get("gecko", {})
-    assert gecko.get("id") == "genshin-helper@tuannm26596.github.io", (
+    assert gecko.get("id") == "genshin-helper@tuanminh26596.github.io", (
         f"Unexpected Firefox add-on ID: {gecko.get('id')!r}"
     )
     assert gecko.get("strict_min_version"), "Firefox strict_min_version is missing"

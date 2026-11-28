@@ -1003,8 +1003,8 @@ function reinjectOpenMapTabs(opts = {}) {
         typeof chrome === 'undefined' ||
         !chrome.tabs ||
         typeof chrome.tabs.query !== 'function' ||
-        !chrome.scripting ||
-        typeof chrome.scripting.executeScript !== 'function'
+        !EXT.scripting ||
+        typeof EXT.scripting.executeScript !== 'function'
       ) {
         resolve({ ok: false, injected: 0, reconnected: 0 });
         return;
@@ -1199,10 +1199,12 @@ function getSanitizedExtensionInfo(extra = {}) {
   let browserFamily = 'Chromium';
   try {
     const ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? String(navigator.userAgent) : '';
+    const ff = ua.match(/Firefox\/(\d+)/);
     const edg = ua.match(/Edg\/(\d+)/);
     const opr = ua.match(/OPR\/(\d+)/);
     const chr = ua.match(/Chrome\/(\d+)/);
-    if (edg) browserFamily = `Edge ${edg[1]}`;
+    if (ff) browserFamily = `Firefox ${ff[1]}`;
+    else if (edg) browserFamily = `Edge ${edg[1]}`;
     else if (opr) browserFamily = `Opera ${opr[1]}`;
     else if (chr) browserFamily = `Chrome/Chromium ${chr[1]}`;
   } catch (e) {}
@@ -1291,7 +1293,7 @@ function captureHoYoLABMapViewport() {
           const privacyCss = GHMapProviders.getPrivacyMaskCss(chosenProvider);
 
           const applyPrivacyMask = async () => {
-            if (!chrome.scripting || typeof chrome.scripting.executeScript !== 'function') return false;
+            if (!EXT.scripting || typeof EXT.scripting.executeScript !== 'function') return false;
             try {
               await EXT.scripting.executeScript({
                 target: { tabId: chosen.id },
@@ -1313,7 +1315,7 @@ function captureHoYoLABMapViewport() {
           };
 
           const removePrivacyMask = async () => {
-            if (!chrome.scripting || typeof chrome.scripting.executeScript !== 'function') return;
+            if (!EXT.scripting || typeof EXT.scripting.executeScript !== 'function') return;
             try {
               await EXT.scripting.executeScript({
                 target: { tabId: chosen.id },

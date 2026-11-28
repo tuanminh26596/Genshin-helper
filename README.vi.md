@@ -136,8 +136,8 @@ Tổ hợp `Alt` tay trái không dùng `Shift/Ctrl` — tùy chỉnh trực ti�
 
 ```text
 +----------------------------------+          localhost:8765 (HTTP)         +---------------------------------+
-|  Genshin-Helper Thuần Rust (x64) | <====================================> | Chrome / Edge / Brave / Firefox Extension |
-|  GenshinHelper.exe (0 DLL ngoài) |  Ring buffer /poll?since=<seq> lossless|  (MV3 background + Popup)       |
+|  Genshin-Helper Thuần Rust (x64) | <====================================> | Chrome / Edge / Brave / Firefox |
+|  GenshinHelper.exe (0 DLL ngoài) |  Ring buffer /poll?since=<seq> lossless|  Extension (MV3 + Popup)        |
 |  - Chụp WGC HDR / GDI SRCCOPY    |                                        |  - Cầu nối HoYoLAB Map & Route  |
 |  - Định vị Map M & Minimap Rust  |        Native Messaging (stdio)        |  - Đồng bộ nền không giảm nhịp  |
 |  - Mini-HUD, Live Radar & Map M  | <------------------------------------> |  - Tuyến TSP & Xuất ghim mở     |

@@ -136,8 +136,8 @@ Shift/Ctrl-free left-hand `Alt` combos — fully customizable in **Extension Pop
 
 ```text
 +----------------------------------+          localhost:8765 (HTTP)         +---------------------------------+
-| Genshin-Helper Pure-Rust (Win64) | <====================================> | Chrome / Edge / Brave / Firefox Extension |
-|  GenshinHelper.exe (0 ext DLLs)  |   Lossless /poll?since=<seq> ring buf  |  (MV3 background + Popup)       |
+| Genshin-Helper Pure-Rust (Win64) | <====================================> | Chrome / Edge / Brave / Firefox |
+|  GenshinHelper.exe (0 ext DLLs)  |   Lossless /poll?since=<seq> ring buf  |  Extension (MV3 + Popup)        |
 |  - Passive WGC HDR / GDI SRCCOPY |                                        |  - HoYoLAB Map & Route Bridge   |
 |  - Pure-Rust Map M + Minimap CV  |        Native Messaging (stdio)        |  - Zero-Throttle Background Sync|
 |  - Mini-HUD, Live Radar & M-Map  | <------------------------------------> |  - TSP Overlay & Pin Exporter   |

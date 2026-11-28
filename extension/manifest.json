@@ -6,7 +6,7 @@
   "description": "Đồng bộ vị trí người chơi Genshin Impact thời gian thực lên HoYoLAB Interactive Map (Zero-Throttle MV3).",
   "browser_specific_settings": {
     "gecko": {
-      "id": "genshin-helper@tuannm26596.github.io",
+      "id": "genshin-helper@tuanminh26596.github.io",
       "strict_min_version": "128.0"
     }
   },
