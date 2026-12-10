@@ -34,7 +34,7 @@ use gh_cv::heading360::{
 };
 use gh_cv::locator::{LocateResult, LocatorPaths, MapLocator};
 use gh_cv::rayon;
-use gh_win32::win_ocr::WindowsOcrService;
+use gh_platform::win_ocr::WindowsOcrService;
 use image::ImageReader;
 use serde::{Deserialize, Serialize};
 use std::cell::Cell;

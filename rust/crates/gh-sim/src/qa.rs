@@ -2996,7 +2996,7 @@ pub fn run_qa(opts: &QaOptions) -> Result<QaReport, String> {
             effective_jobs = match opts.jobs {
                 Some(n) => n.min(uncached_count.max(1)),
                 None => {
-                    let (total_mb, avail_mb) = gh_win32::sys_info::query_system_memory_mb()
+                    let (total_mb, avail_mb) = gh_platform::sys_info::query_system_memory_mb()
                         .map(|(t, a)| (Some(t), Some(a)))
                         .unwrap_or((None, None));
                     compute_auto_jobs(cpus, avail_mb, total_mb, uncached_count)

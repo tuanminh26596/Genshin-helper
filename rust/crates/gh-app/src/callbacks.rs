@@ -19,9 +19,9 @@ use gh_hud::toast::ToastKind;
 use gh_net::community_guide::{CommunitySource, text_for_hud_lang};
 use gh_net::pin_guide::{HoYoLABLabelCatalog, PinGuideFetcher, clean_guide_text, hoyolab_lang_tag};
 use gh_net::sync_server::HOTKEY_ACTIONS;
-use gh_win32::capture::WindowFinder;
-use gh_win32::game_settings::launch_genshin_borderless;
-use gh_win32::switcher::WindowSwitcher;
+use gh_platform::capture::WindowFinder;
+use gh_platform::game_settings::launch_genshin_borderless;
+use gh_platform::switcher::WindowSwitcher;
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -65,7 +65,7 @@ impl AppServerCallbacks {
 
     fn on_launch_borderless_with<F>(&self, payload: &Value, launcher: F) -> CoreResult<Value>
     where
-        F: FnOnce(Option<u32>, Option<u32>, Option<&str>, bool) -> gh_win32::game_settings::BorderlessLaunchResult,
+        F: FnOnce(Option<u32>, Option<u32>, Option<&str>, bool) -> gh_platform::game_settings::BorderlessLaunchResult,
     {
         let req = payload.as_object().cloned().unwrap_or_default();
         let dry_run = json_truthy(req.get("dry_run"), false);
@@ -3103,7 +3103,7 @@ mod tests {
                     assert_eq!(w, Some(1920));
                     assert_eq!(h, Some(1080));
                     assert!(!dry);
-                    gh_win32::game_settings::BorderlessLaunchResult {
+                    gh_platform::game_settings::BorderlessLaunchResult {
                         ok: true,
                         dry_run: false,
                         exe_path: Some(r"D:\Secret\GenshinImpact.exe".to_owned()),
