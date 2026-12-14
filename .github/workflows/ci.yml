@@ -116,3 +116,50 @@ jobs:
         run: |
           $env:PYTHONUTF8 = "1"
           python scripts/collect_licenses.py --cargo-manifest rust/Cargo.toml --strict
+
+  verify-linux:
+    name: Linux Verification & License Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../gh-cargo-target-linux
+      PYTHONUTF8: "1"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libdbus-1-dev libwayland-dev
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "rust -> ../../gh-cargo-target-linux"
+
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@cargo-nextest
+
+      - name: Set up Python 3.12 (stdlib tooling)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run cargo clippy (Linux)
+        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+
+      - name: Run Rust workspace unit & integration tests (cargo-nextest)
+        run: cargo nextest run --manifest-path rust/Cargo.toml --workspace
+
+      - name: Build Linux release binaries
+        run: cargo build --manifest-path rust/Cargo.toml --release -p gh-app -p gh-host
+
+      - name: Audit Linux Cargo dependency licenses (strict)
+        run: python3 scripts/collect_licenses.py --cargo-manifest rust/Cargo.toml --target x86_64-unknown-linux-gnu --strict
