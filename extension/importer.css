@@ -758,3 +758,61 @@ body {
   background: rgba(82, 196, 160, 0.14);
   color: var(--obs-emerald);
 }
+
+.tg-guide {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: var(--obs-surface-inset);
+  border: 1px solid var(--obs-border);
+  font-size: 12px;
+  color: var(--obs-ink-secondary);
+}
+
+.tg-guide summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--obs-brass-soft);
+  user-select: none;
+}
+
+.tg-guide[open] summary {
+  margin-bottom: 8px;
+}
+
+.tg-guide-steps {
+  margin: 4px 0;
+  padding-left: 18px;
+  line-height: 1.5;
+}
+
+.tg-guide-steps li {
+  margin-bottom: 3px;
+}
+
+.tg-path-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0;
+}
+
+.tg-path-code {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--obs-border);
+  color: var(--obs-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+}
+
+.btn-sm {
+  padding: 5px 10px;
+  font-size: 11.5px;
+  flex-shrink: 0;
+}

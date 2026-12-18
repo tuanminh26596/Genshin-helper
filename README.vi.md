@@ -66,6 +66,8 @@
 | [**AppSample Genshin Map**](https://genshin-impact-map.appsample.com/#/) | ✅ Đầy đủ | ✅ Route tích hợp sẵn | ✅ Tự đồng bộ + Bình luận | ✅ Nguồn & Đích |
 | [**Kongying Tavern v3**](https://v3.yuanshen.site/#/) *(yuanshen.site)* | ✅ Đầy đủ | ➖ Theo Web Map | ✅ Tự đồng bộ + Ảnh | ✅ Nguồn & Đích |
 
+> **Mẹo (Nhập từ Overwolf Travel Guide):** Trong bảng **Appsample** của công cụ Đồng bộ, kéo thả các file `.ldb` và `.log` từ `%LOCALAPPDATA%\Overwolf\CefBrowserCache\Default\Local Storage\leveldb` (có sẵn hướng dẫn từng bước ngay trong giao diện) — hoặc file `.json` `{ collected: { "<id>": <timestamp> } }` — khi mở sẵn một tab **AppSample** (chế độ khách cũng được, không cần đăng nhập). Extension chỉ đọc cục bộ khóa `genshin-collected` của Travel Guide ngay trên trình duyệt, tra tọa độ qua AppSample và đồng bộ sang **HoYoLAB** hoặc **Kongying** (muốn sang AppSample thì đồng bộ `Travel Guide → HoYoLAB → AppSample`).
+
 ---
 
 ## Tính năng nổi bật (`v5.11.0`)

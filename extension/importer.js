@@ -36,6 +36,9 @@
   const panelKongying = $('panel-kongying');
   const btnReadHoyolab = $('btn-read-hoyolab');
   const btnReadAppsample = $('btn-read-appsample');
+  const inputTravelGuideFiles = $('input-travel-guide-files');
+  const btnCopyTgPath = $('btn-copy-tg-path');
+  const tgLevelDbPathEl = $('tg-leveldb-path');
   const inputAppsampleFile = $('input-appsample-file');
   const btnReadKongying = $('btn-read-kongying');
   const inputKongyingFile = $('input-kongying-file');
@@ -573,7 +576,7 @@
   async function runPreviewRequest(payload, loadingMsg) {
     if (!engineOnline) {
       setBanner(sourceBanner, t('importer.err.engine_offline'), 'error');
-      return;
+      return false;
     }
     setBanner(sourceBanner, '');
     previewLoadingText.textContent = loadingMsg || t('importer.preview.loading');
@@ -597,7 +600,7 @@
       if (!asRes || !asRes.ok || !asRes.catalogReady || !asRes.markers) {
         showPreviewState('empty');
         setBanner(sourceBanner, t('importer.err.appsample_need_tab_catalog'), 'warn');
-        return;
+        return false;
       }
       appsampleState = {
         tabId: asRes.tabId || null,
@@ -627,18 +630,19 @@
       showPreviewState('empty');
       const errText = (res && res.data && res.data.error) || (res && res.error) || 'Preview failed';
       setBanner(sourceBanner, t('importer.err.preview_failed', { error: errText }), 'error');
-      return;
+      return false;
     }
 
     const maps = res.data.maps || [];
     if (maps.length === 0) {
       showPreviewState('empty');
       setBanner(sourceBanner, t('importer.err.no_pins_found'), 'warn');
-      return;
+      return false;
     }
 
     await refreshReadiness();
     renderPreview(res.data);
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -736,9 +740,151 @@
     );
   }
 
+  // Travel Guide exports `{ version, exportedAt, collected: { "<markerId>": <timestampMs> } }`
+  // using the same marker IDs as Appsample v5, with no coordinates embedded.
+  function parseTravelGuideCollected(parsed) {
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      Array.isArray(parsed) ||
+      parsed.markers ||
+      parsed.catalog ||
+      !parsed.collected ||
+      typeof parsed.collected !== 'object' ||
+      Array.isArray(parsed.collected)
+    ) {
+      return null;
+    }
+    const ids = new Set();
+    for (const [key, val] of Object.entries(parsed.collected)) {
+      if (!/^\d+$/.test(key)) continue;
+      if (typeof val !== 'number' || !Number.isFinite(val)) continue;
+      const n = Number(key);
+      if (Number.isSafeInteger(n) && n > 0) ids.add(n);
+    }
+    return Array.from(ids).sort((a, b) => a - b);
+  }
+
+  async function previewTravelGuideIds(tgIds) {
+    if (tgIds.length === 0) {
+      setBanner(sourceBanner, t('importer.appsample.travel_guide_empty'), 'warn');
+      return;
+    }
+    const res = await sendBg({ kind: 'READ_APPSAMPLE_TAB', filterIds: tgIds });
+    if (!res || !res.ok) {
+      const msg = (res && res.noTab)
+        ? t('importer.appsample.travel_guide_need_tab', { count: tgIds.length })
+        : t('importer.err.read_failed', { error: (res && res.error) || 'Unknown error' });
+      setBanner(sourceBanner, msg, 'warn');
+      return;
+    }
+    if (!res.catalogReady || !Array.isArray(res.markers) || res.markers.length === 0) {
+      setBanner(sourceBanner, t('importer.status.appsample_loading'), 'warn');
+      return;
+    }
+    const availableIds = new Set(res.markers.map((m) => Number(m.id)));
+    const resolvedCount = tgIds.reduce((sum, id) => sum + (availableIds.has(id) ? 1 : 0), 0);
+    const missingCount = tgIds.length - resolvedCount;
+    if (resolvedCount === 0) {
+      setBanner(sourceBanner, t('importer.appsample.travel_guide_none_resolved', { count: tgIds.length }), 'warn');
+      return;
+    }
+    const ok = await runPreviewRequest(
+      {
+        source: 'appsample',
+        found_ids: tgIds,
+        markers: res.markers
+      },
+      t('importer.preview.matching_appsample', { count: resolvedCount })
+    );
+    if (ok) {
+      const msg = missingCount > 0
+        ? t('importer.appsample.travel_guide_loaded_partial', {
+            resolved: resolvedCount,
+            total: tgIds.length,
+            missing: missingCount
+          })
+        : t('importer.appsample.travel_guide_loaded', { count: resolvedCount });
+      setBanner(sourceBanner, msg, 'success');
+    }
+  }
+
+  async function handleTravelGuideFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0) return;
+    const permPromise = requestOptionalOrigins([
+      ...originsForProvider('appsample'),
+      ...originsForProvider(activeTarget)
+    ]);
+    try {
+      if (!(await permPromise)) {
+        setBanner(sourceBanner, t('importer.err.permission_denied'), 'warn');
+        return;
+      }
+      const lowerName = (f) => String((f && f.name) || '').toLowerCase();
+      const ldbLogFiles = files.filter((f) => lowerName(f).endsWith('.ldb') || lowerName(f).endsWith('.log'));
+      const jsonFile = files.find((f) => lowerName(f).endsWith('.json'));
+
+      if (ldbLogFiles.length > 0) {
+        if (!window.GHTravelGuideReader || typeof window.GHTravelGuideReader.extractFromLevelDbBuffers !== 'function') {
+          setBanner(sourceBanner, t('importer.err.read_failed', { error: 'Travel Guide reader unavailable' }), 'error');
+          return;
+        }
+        setBanner(sourceBanner, t('importer.travel_guide.reading_files', { count: ldbLogFiles.length }), 'info');
+        const buffers = [];
+        for (const f of ldbLogFiles) {
+          const ab = await f.arrayBuffer();
+          buffers.push({ name: f.name, bytes: new Uint8Array(ab) });
+        }
+        const extracted = window.GHTravelGuideReader.extractFromLevelDbBuffers(buffers);
+        if (!extracted || !extracted.ok) {
+          const code = (extracted && extracted.errorCode) || '';
+          const msg = code === 'empty_collected'
+            ? t('importer.appsample.travel_guide_empty')
+            : code === 'invalid_data'
+              ? t('importer.appsample.invalid_file')
+              : t('importer.travel_guide.no_data_in_files');
+          setBanner(sourceBanner, msg, 'warn');
+          return;
+        }
+        await previewTravelGuideIds(extracted.ids);
+        return;
+      }
+
+      if (jsonFile) {
+        await handleAppsampleFile(jsonFile);
+        return;
+      }
+
+      setBanner(sourceBanner, t('importer.travel_guide.wrong_files'), 'warn');
+    } catch (err) {
+      setBanner(sourceBanner, t('importer.err.invalid_json', { error: err.message }), 'error');
+    }
+  }
+
+  async function handleCopyTravelGuidePath() {
+    const pathText = (tgLevelDbPathEl && tgLevelDbPathEl.textContent)
+      || '%LOCALAPPDATA%\\Overwolf\\CefBrowserCache\\Default\\Local Storage\\leveldb';
+    try {
+      await navigator.clipboard.writeText(pathText);
+      const labelEl = btnCopyTgPath && btnCopyTgPath.querySelector('.btn-label');
+      if (labelEl) {
+        labelEl.textContent = t('importer.travel_guide.copied');
+        setTimeout(() => {
+          labelEl.textContent = t('importer.travel_guide.copy_path');
+        }, 1600);
+      }
+    } catch (_err) {
+      // Ignore clipboard failures; user can still select text manually.
+    }
+  }
+
   async function handleAppsampleFile(file) {
     if (!file) return;
-    const permPromise = requestOptionalOrigins(originsForProvider(activeTarget));
+    const permPromise = requestOptionalOrigins([
+      ...originsForProvider('appsample'),
+      ...originsForProvider(activeTarget)
+    ]);
     try {
       const text = await file.text();
       if (!(await permPromise)) {
@@ -746,6 +892,15 @@
         return;
       }
       const parsed = JSON.parse(text);
+      const tgIds = parseTravelGuideCollected(parsed);
+      if (tgIds !== null) {
+        await previewTravelGuideIds(tgIds);
+        return;
+      }
+      if (!parsed || typeof parsed !== 'object') {
+        setBanner(sourceBanner, t('importer.appsample.invalid_file'), 'error');
+        return;
+      }
       const foundIds = parsed.found_ids || parsed.ids || null;
       const markers = parsed.markers || parsed.catalog || (Array.isArray(parsed) ? parsed : null);
       if (!markers) {
@@ -1267,6 +1422,26 @@
     });
   }
 
+  function bindMultiDropzone(labelEl, inputEl, onFiles) {
+    if (!labelEl || !inputEl) return;
+    inputEl.addEventListener('change', () => {
+      const files = inputEl.files ? Array.from(inputEl.files) : [];
+      inputEl.value = '';
+      if (files.length > 0) onFiles(files);
+    });
+    labelEl.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      labelEl.classList.add('is-dragover');
+    });
+    labelEl.addEventListener('dragleave', () => labelEl.classList.remove('is-dragover'));
+    labelEl.addEventListener('drop', (e) => {
+      e.preventDefault();
+      labelEl.classList.remove('is-dragover');
+      const files = e.dataTransfer && e.dataTransfer.files ? Array.from(e.dataTransfer.files) : [];
+      if (files.length > 0) onFiles(files);
+    });
+  }
+
   function applyDirectionUi() {
     const srcBtns = [
       [srcTabHoyolab, 'hoyolab'],
@@ -1332,8 +1507,12 @@
 
   if (btnReadHoyolab) btnReadHoyolab.addEventListener('click', handleReadHoyolabTab);
   btnReadAppsample.addEventListener('click', handleReadAppsampleTab);
+  if (btnCopyTgPath) btnCopyTgPath.addEventListener('click', handleCopyTravelGuidePath);
   btnReadKongying.addEventListener('click', handleReadKongyingTab);
   bindDropzone(inputAppsampleFile.closest('label'), inputAppsampleFile, handleAppsampleFile);
+  if (inputTravelGuideFiles) {
+    bindMultiDropzone(inputTravelGuideFiles.closest('label'), inputTravelGuideFiles, handleTravelGuideFiles);
+  }
   bindDropzone(inputKongyingFile.closest('label'), inputKongyingFile, handleKongyingFile);
 
   chkTierExact.addEventListener('change', updateSelectionTotals);

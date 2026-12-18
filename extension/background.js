@@ -2511,11 +2511,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
       const includeCatalog = Boolean(msg.includeCatalog);
       const checkOnly = Boolean(msg.checkOnly);
+      const filterIds = Array.isArray(msg.filterIds)
+        ? msg.filterIds
+            .map((v) => Number(v))
+            .filter((n) => Number.isSafeInteger(n) && n > 0)
+            .slice(0, 200000)
+        : null;
       const results = await EXT.scripting.executeScript({
         target: { tabId: tab.id },
         world: 'MAIN',
-        args: [includeCatalog, checkOnly],
-        func: async (wantCatalog, wantCheckOnly) => {
+        args: [includeCatalog, checkOnly, filterIds],
+        func: async (wantCatalog, wantCheckOnly, rawFilterIds) => {
           const toIntList = (src) => {
             const out = new Set();
             if (!src) return [];
@@ -2677,6 +2683,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
           }
 
           const foundSet = new Set(foundIds);
+          const filterSet = Array.isArray(rawFilterIds)
+            ? new Set(rawFilterIds.map((v) => Number(v)).filter((n) => Number.isSafeInteger(n) && n > 0))
+            : null;
           const minLevel =
             Number(
               appCtx &&
@@ -2692,9 +2701,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             if (!Number.isInteger(id)) return null;
             const typeStr = String(m.type || '');
             const level = Number(m.level ?? 0) || 0;
-            const include = wantCatalog
-              ? foundSet.has(id) || typeStr === 'o3' || level >= minLevel
-              : foundSet.has(id) || typeStr === 'o3';
+            const include = filterSet
+              ? filterSet.has(id) || typeStr === 'o3'
+              : wantCatalog
+                ? foundSet.has(id) || typeStr === 'o3' || level >= minLevel
+                : foundSet.has(id) || typeStr === 'o3';
             if (!include) return null;
             const lng = Number(m.lng !== undefined ? m.lng : m.position ? m.position.x : NaN);
             const lat = Number(m.lat !== undefined ? m.lat : m.position ? m.position.y : NaN);
@@ -2712,7 +2723,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
             return { id, type: typeStr, mid, level, lng, lat, meta };
           };
 
-          if (wantCatalog) {
+          if (wantCatalog && !filterSet) {
             const colId = [];
             const colType = [];
             const colMid = [];

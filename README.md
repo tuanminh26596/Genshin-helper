@@ -66,6 +66,8 @@
 | [**AppSample Genshin Map**](https://genshin-impact-map.appsample.com/#/) | ✅ Full | ✅ Native Routes | ✅ Auto-synced + Comments | ✅ Source & Target |
 | [**Kongying Tavern v3**](https://v3.yuanshen.site/#/) *(yuanshen.site)* | ✅ Full | ➖ Via Web Map | ✅ Auto-synced + Images | ✅ Source & Target |
 
+> **Tip (Overwolf Travel Guide import):** In the Importer's **Appsample** panel, drop the `.ldb` and `.log` files from `%LOCALAPPDATA%\Overwolf\CefBrowserCache\Default\Local Storage\leveldb` (built-in step-by-step guide included in the UI) — or a `{ collected: { "<id>": <timestamp> } }` `.json` backup — while any **AppSample** tab is open (guest mode works, no login needed). The extension parses only Travel Guide's `genshin-collected` key locally in your browser, resolves coordinates via AppSample, and syncs to **HoYoLAB** or **Kongying** (and to AppSample via `HoYoLAB → AppSample`).
+
 ---
 
 ## Key Features (`v5.11.0`)

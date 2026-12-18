@@ -127,8 +127,31 @@
           <label class="dropzone" for="input-appsample-file">
             <input id="input-appsample-file" type="file" accept=".json,application/json" hidden>
             <span class="dropzone-title" data-i18n="importer.appsample.pick_file">Chọn file JSON Appsample (.json)</span>
-            <span class="dropzone-hint" data-i18n="importer.appsample.pick_hint">Hỗ trợ file { found_ids, markers } hoặc bản sao lưu tiến độ</span>
+            <span class="dropzone-hint" data-i18n="importer.appsample.pick_hint">Hỗ trợ { found_ids, markers }, bản sao lưu tiến độ hoặc Travel Guide (.json)</span>
           </label>
+          <div class="divider-or"><span data-i18n="importer.travel_guide.divider">hoặc nhập từ Overwolf Travel Guide</span></div>
+          <label class="dropzone" for="input-travel-guide-files">
+            <input id="input-travel-guide-files" type="file" accept=".ldb,.log,.json,application/json" multiple hidden>
+            <span class="dropzone-title" data-i18n="importer.travel_guide.pick_file">Chọn hoặc kéo thả file dữ liệu Travel Guide (.ldb, .log, .json)</span>
+            <span class="dropzone-hint" data-i18n="importer.travel_guide.pick_hint">Đọc trực tiếp trên trình duyệt — chỉ lấy khóa genshin-collected, không tải dữ liệu đi nơi khác</span>
+          </label>
+          <details class="tg-guide">
+            <summary data-i18n="importer.travel_guide.guide_title">Cách tìm file dữ liệu Travel Guide trên máy</summary>
+            <ol class="tg-guide-steps">
+              <li data-i18n="importer.travel_guide.step1">Nhấn Win + R trên bàn phím, dán đường dẫn bên dưới rồi nhấn Enter:</li>
+            </ol>
+            <div class="tg-path-row">
+              <code id="tg-leveldb-path" class="tg-path-code">%LOCALAPPDATA%\Overwolf\CefBrowserCache\Default\Local Storage\leveldb</code>
+              <button id="btn-copy-tg-path" type="button" class="btn btn-secondary btn-sm">
+                <span class="btn-label" data-i18n="importer.travel_guide.copy_path">Sao chép</span>
+              </button>
+            </div>
+            <ol class="tg-guide-steps" start="2">
+              <li data-i18n="importer.travel_guide.step2">Trong thư mục vừa mở, chọn toàn bộ các file .ldb và .log (không cần đóng Overwolf).</li>
+              <li data-i18n="importer.travel_guide.step3">Kéo thả các file đó vào ô bên trên (hoặc chọn file .json nếu bạn đã có bản sao lưu).</li>
+              <li data-i18n="importer.travel_guide.step4">Mở sẵn một tab Appsample Map (chế độ khách cũng được, không cần đăng nhập) để tra tọa độ và xem trước kết quả.</li>
+            </ol>
+          </details>
         </div>
 
         <!-- Kongying Panel -->
@@ -280,6 +303,7 @@
   </div>
 
   <script src="i18n.js"></script>
+  <script src="travel_guide_reader.js"></script>
   <script src="importer.js"></script>
 </body>
 </html>
