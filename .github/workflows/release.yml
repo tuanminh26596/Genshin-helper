@@ -188,6 +188,108 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  build-linux:
+    name: Build Linux x86_64 Release
+    # Ubuntu 22.04 gives glibc 2.35 so the generic archive runs on older distros.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/../gh-cargo-target
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: "1.92.0"
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: "rust -> ../../gh-cargo-target"
+
+      - name: Build Linux release binaries
+        run: cargo build --locked --release --manifest-path rust/Cargo.toml -p gh-app -p gh-host
+
+      - name: Package Linux x86_64 binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(cargo metadata --format-version 1 --no-deps --manifest-path rust/Cargo.toml |
+            python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "gh-app"))')"
+          package_dir="dist/linux/package"
+          mkdir -p "$package_dir"
+          install -m 755 "$CARGO_TARGET_DIR/release/GenshinHelper" "$package_dir/GenshinHelper"
+          install -m 755 "$CARGO_TARGET_DIR/release/GenshinHelperHost" "$package_dir/GenshinHelperHost"
+          install -m 644 LICENSE "$package_dir/LICENSE"
+          install -m 644 THIRD_PARTY_NOTICES.md "$package_dir/THIRD_PARTY_NOTICES.md"
+          python3 scripts/collect_licenses.py \
+            --cargo-manifest rust/Cargo.toml \
+            --target x86_64-unknown-linux-gnu \
+            --output "$package_dir/THIRD_PARTY_LICENSES.md" \
+            --copy-dir "$package_dir/licenses" \
+            --strict
+          tar -C "$package_dir" -czf "dist/linux/GenshinHelper-linux-x86_64-v${version}.tar.gz" .
+          audit_dir="$(mktemp -d)"
+          tar -C "$audit_dir" -xzf "dist/linux/GenshinHelper-linux-x86_64-v${version}.tar.gz"
+          python3 scripts/audit_release.py --strict-ip --artifact "$audit_dir"
+          rm -rf -- "$audit_dir"
+
+      - name: Upload Linux release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-release-artifacts
+          path: dist/linux/GenshinHelper-linux-x86_64-v*.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+
+  build-fedora-45:
+    name: Build Fedora 45 x86_64 Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build and package in Fedora 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            fedora:45@sha256:278bbb8021a5529d295f10999b12253c788bd9c51552637ce1e66386a9669ca0 \
+            bash -euo pipefail -c '
+              dnf install -y gcc gcc-c++ make curl git python3 tar gzip cpio rpm-build desktop-file-utils
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs |
+                sh -s -- -y --profile minimal --default-toolchain 1.92.0
+              export PATH="$HOME/.cargo/bin:$PATH"
+              export RUSTUP_TOOLCHAIN=1.92.0
+              export CARGO_TARGET_DIR=/tmp/gh-cargo-target
+              git config --global --add safe.directory /workspace
+              desktop-file-validate packaging/fedora/genshin-helper.desktop
+              scripts/package_fedora45.sh
+            '
+
+      - name: Upload Fedora 45 release artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fedora-45-release-artifacts
+          path: dist/fedora45/genshin-helper-*.rpm
+          retention-days: 1
+          if-no-files-found: error
+
   firefox-amo:
     name: Lint & Sign Firefox Extension (.xpi)
     runs-on: windows-latest
@@ -326,7 +428,9 @@ jobs:
 
   publish-release:
     name: Attest & Publish GitHub Release
-    needs: [build-windows, firefox-amo]
+    needs: [build-windows, build-linux, build-fedora-45, firefox-amo]
+    # Linux and Fedora are experimental: a failure there must not block the Windows release.
+    if: ${{ always() && !cancelled() && needs.build-windows.result == 'success' && needs.firefox-amo.result == 'success' }}
     runs-on: windows-latest
     timeout-minutes: 15
     permissions:
@@ -355,6 +459,22 @@ jobs:
           name: setup-release-artifacts
           path: dist/installer
 
+      - name: Download Linux release artifact
+        if: needs.build-linux.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-release-artifacts
+          path: dist/linux
+
+      - name: Download Fedora 45 release artifact
+        if: needs.build-fedora-45.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fedora-45-release-artifacts
+          path: dist/fedora45
+
       - name: Download verified Firefox signed .xpi artifact
         if: startsWith(github.ref, 'refs/tags/v') && needs.firefox-amo.outputs.xpi_staged == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
@@ -363,6 +483,7 @@ jobs:
           path: dist/installer
 
       - name: Re-verify XPI source parity & recompute final SHA256SUMS.txt
+        id: final_hashes
         run: |
           $env:PYTHONUTF8 = "1"
           $Setup = Get-ChildItem -Path "dist/installer/GenshinHelper-Setup-v*.exe" | Select-Object -First 1
@@ -372,6 +493,20 @@ jobs:
           $Lines = [System.Collections.Generic.List[string]]::new()
           $SetupHash = (Get-FileHash -Path $Setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $Lines.Add("$SetupHash  $($Setup.Name)")
+
+          $LinuxTar = Get-ChildItem -Path "dist/linux/GenshinHelper-linux-x86_64-v*.tar.gz" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($LinuxTar) {
+            $LinuxHash = (Get-FileHash -Path $LinuxTar.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $Lines.Add("$LinuxHash  $($LinuxTar.Name)")
+          }
+
+          $FedoraRpm = Get-ChildItem -Path "dist/fedora45/genshin-helper-*.rpm" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($FedoraRpm) {
+            $FedoraRpmHash = (Get-FileHash -Path $FedoraRpm.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $Lines.Add("$FedoraRpmHash  $($FedoraRpm.Name)")
+          }
+          "linux_present=$($null -ne $LinuxTar)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "fedora_present=$($null -ne $FedoraRpm)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
 
           if ("${{ needs.firefox-amo.outputs.xpi_staged }}" -eq "true") {
             $Xpi = Get-ChildItem -Path "dist/installer/GenshinHelper-Firefox-v*.xpi" | Select-Object -First 1
@@ -392,22 +527,31 @@ jobs:
           Write-Host "Final SHA256SUMS.txt:"
           Get-Content -LiteralPath "dist/installer/SHA256SUMS.txt"
 
-      - name: Generate GitHub build provenance attestation (Setup only)
-        if: startsWith(github.ref, 'refs/tags/v') && needs.firefox-amo.outputs.xpi_staged != 'true'
+      - name: Generate GitHub build provenance attestation (Setup + checksums)
+        if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: |
             ${{ github.workspace }}/dist/installer/GenshinHelper-Setup-v*.exe
             ${{ github.workspace }}/dist/installer/SHA256SUMS.txt
 
-      - name: Generate GitHub build provenance attestation (Setup + Firefox .xpi)
+      - name: Generate GitHub build provenance attestation (Firefox .xpi)
         if: startsWith(github.ref, 'refs/tags/v') && needs.firefox-amo.outputs.xpi_staged == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
-          subject-path: |
-            ${{ github.workspace }}/dist/installer/GenshinHelper-Setup-v*.exe
-            ${{ github.workspace }}/dist/installer/GenshinHelper-Firefox-v*.xpi
-            ${{ github.workspace }}/dist/installer/SHA256SUMS.txt
+          subject-path: ${{ github.workspace }}/dist/installer/GenshinHelper-Firefox-v*.xpi
+
+      - name: Generate GitHub build provenance attestation (Linux archive)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.final_hashes.outputs.linux_present == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ github.workspace }}/dist/linux/GenshinHelper-linux-x86_64-v*.tar.gz
+
+      - name: Generate GitHub build provenance attestation (Fedora RPM)
+        if: startsWith(github.ref, 'refs/tags/v') && steps.final_hashes.outputs.fedora_present == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
+        with:
+          subject-path: ${{ github.workspace }}/dist/fedora45/genshin-helper-*.rpm
 
       - name: Prepare GitHub Release Notes
         if: startsWith(github.ref, 'refs/tags/v')
@@ -447,17 +591,34 @@ jobs:
           [System.IO.File]::WriteAllLines($OutPath, $Lines, [System.Text.UTF8Encoding]::new($false))
           Write-Host "Generated fallback release notes from commits ($($Commits.Count) commit(s), prev=$PrevTag)."
 
-      - name: Publish GitHub Release (Setup.exe + signed .xpi + SHA256SUMS.txt)
+      - name: Stage existing release files
+        run: |
+          $ReleaseDir = "dist/release"
+          if (Test-Path -LiteralPath $ReleaseDir) {
+            Remove-Item -LiteralPath $ReleaseDir -Recurse -Force
+          }
+          New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
+          Copy-Item -LiteralPath "dist/installer/SHA256SUMS.txt" -Destination $ReleaseDir -Force
+          $Patterns = @(
+            "dist/installer/GenshinHelper-Setup-v*.exe",
+            "dist/installer/GenshinHelper-Firefox-v*.xpi",
+            "dist/linux/GenshinHelper-linux-x86_64-v*.tar.gz",
+            "dist/fedora45/genshin-helper-*.rpm"
+          )
+          foreach ($Pattern in $Patterns) {
+            Get-ChildItem -Path $Pattern -ErrorAction SilentlyContinue |
+              ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $ReleaseDir -Force }
+          }
+          Get-ChildItem -Path $ReleaseDir | Select-Object -ExpandProperty Name
+
+      - name: Publish GitHub Release (Windows + optional Linux/Fedora + Firefox + checksums)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           name: Genshin-Helper ${{ github.ref_name }}
           body_path: dist/installer/RELEASE_NOTES.md
           generate_release_notes: false
-          files: |
-            dist/installer/GenshinHelper-Setup-v*.exe
-            dist/installer/GenshinHelper-Firefox-v*.xpi
-            dist/installer/SHA256SUMS.txt
+          files: dist/release/*
 
       - name: Upload workflow artifact (manual dispatch preview)
         if: github.event_name == 'workflow_dispatch'
@@ -468,4 +629,6 @@ jobs:
             dist/installer/GenshinHelper-Setup-v*.exe
             dist/installer/GenshinHelper-Firefox-v*-amo-upload.zip
             dist/installer/SHA256SUMS.txt
+            dist/linux/GenshinHelper-linux-x86_64-v*.tar.gz
+            dist/fedora45/genshin-helper-*.rpm
           if-no-files-found: error

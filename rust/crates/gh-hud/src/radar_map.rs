@@ -1255,6 +1255,15 @@ impl RadarUiState {
     fn hide_clean(&mut self, ctx: &mut LayeredWindowCtx<'_>) {
         self.ensure_anim_timer(ctx, false);
         self.ensure_lease_timer(ctx, false);
+        if let Some(rect) = ctx.end_direct_drag() {
+            if self.pending_persist {
+                ctx.kill_timer(TIMER_ID_RADAR_PERSIST);
+                self.pending_persist = false;
+            }
+            if rect.width > 0 && rect.height > 0 {
+                self.persist_layout(Some(rect));
+            }
+        }
         self.flush_pending_persist(ctx);
         self.live_interaction_rect = None;
         self.last_presented_rect = None;
@@ -1359,6 +1368,21 @@ impl RadarUiState {
         };
 
         if ctx.is_edit_mode() != edit_mode {
+            // Ending edit mode mid-drag must not leave a stale drag behind: end it now.
+            if !edit_mode
+                && let Some(rect) = ctx.end_direct_drag()
+            {
+                if self.pending_persist {
+                    ctx.kill_timer(TIMER_ID_RADAR_PERSIST);
+                    self.pending_persist = false;
+                }
+                if rect.width > 0 && rect.height > 0 {
+                    self.persist_layout(Some(rect));
+                }
+            }
+            if !edit_mode {
+                self.live_interaction_rect = None;
+            }
             ctx.set_edit_mode(edit_mode);
         }
 
@@ -2825,10 +2849,24 @@ impl LayeredHandler for RadarUiState {
             }
             WM_APP_RADAR_EDIT => {
                 let want = self.shared.lock().unwrap_or_else(|e| e.into_inner()).edit_mode;
-                ctx.set_edit_mode(want);
+                // If edit mode is being turned off while a drag/resize is in flight, end the
+                // drag now (clearing host drag state and persisting the final rect) instead of
+                // leaving a stale drag behind on Windows.
+                if !want
+                    && let Some(rect) = ctx.end_direct_drag()
+                {
+                    if self.pending_persist {
+                        ctx.kill_timer(TIMER_ID_RADAR_PERSIST);
+                        self.pending_persist = false;
+                    }
+                    if rect.width > 0 && rect.height > 0 {
+                        self.persist_layout(Some(rect));
+                    }
+                }
                 if !want {
                     self.live_interaction_rect = None;
                 }
+                ctx.set_edit_mode(want);
                 self.step_and_render(ctx, true);
                 Some(0)
             }

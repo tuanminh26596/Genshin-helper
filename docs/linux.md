@@ -29,7 +29,23 @@ The script builds release binaries and installs them to `~/.local/lib/genshin-he
 Set `GH_INSTALL_DIR` to install somewhere else. It also writes the Firefox native-messaging
 manifest to `~/.mozilla/native-messaging-hosts/com.genshinhelper.host.json`. When upgrading,
 quit Genshin Helper first or restart it afterwards: until it restarts, the browser bridge refuses
-the running instance, because its binary file has been replaced.
+the running instance, because its binary file has been replaced. The installer also adds a
+Genshin-Helper launcher to the user's desktop applications menu and search. Tagged releases also
+publish a generic Linux x86_64 archive and a Fedora 45 RPM. The generic archive needs glibc 2.35
+or newer (Ubuntu 22.04+, Debian 12+, Fedora 36+).
+
+On Fedora 45, install the RPM from a tagged release with:
+
+```sh
+sudo dnf install ./genshin-helper-*.rpm
+```
+
+The RPM installs the binaries under `/usr/bin`, a desktop launcher, and system-wide native
+messaging manifests for Firefox, Chrome and Chromium. Other detected browser profiles can be
+registered by running `scripts/install_linux.sh` from a source checkout.
+
+The generic Linux archive contains `GenshinHelper`, `GenshinHelperHost`, `LICENSE`,
+`THIRD_PARTY_NOTICES.md`, `THIRD_PARTY_LICENSES.md` and the `licenses/` directory.
 
 Start the app with:
 
@@ -43,13 +59,20 @@ run `GenshinHelper --sync-data`.
 
 ## Browser extension
 
-Install the Mozilla-signed `GenshinHelper-Firefox-v*.xpi` from the project's Releases page.
-Check it against `SHA256SUMS.txt` first. The extension gets its access token through the
-native host that `install_linux.sh` registers, so run the script before you open the map.
+Install the Mozilla-signed `GenshinHelper-Firefox-v*.xpi` from the project's Releases page
+in Firefox, or load the unpacked `extension/` folder in a Chromium-based browser. Check release
+files against `SHA256SUMS.txt` first. Run `install_linux.sh` before opening the map: it registers
+the Firefox host and detects installed/configured Brave, Chrome, Chromium, Edge, Vivaldi and Opera
+profiles for Chromium native messaging. It also registers Firefox-family hosts for detected
+LibreWolf, Waterfox, Zen and Floorp installations.
 
-Some Firefox-based browsers (Zen, LibreWolf) may read native-messaging manifests from their own
-folder. Copy the manifest there if the popup cannot connect. Chromium-based browsers are not
-wired up on Linux yet.
+Firefox-family browsers can use separate profile directories; the installer writes their native
+host manifests there when it detects the browser. If a browser installed through a custom package
+manager still cannot connect, check that browser's native-messaging manifest directory.
+
+Flatpak browsers are not supported. A Flatpak sandbox cannot launch the host binary under
+`~/.local/lib/genshin-helper/` without extra filesystem permissions, so `install_linux.sh` does
+not register Flatpak browser profiles. Install a native browser package to use the extension.
 
 ## Hotkeys
 
@@ -69,6 +92,25 @@ end, { non_consuming = true })
 ```
 
 On other compositors, Alt+Q reports that no browser was found.
+
+## Moving overlays
+
+Press `Alt+F3` in-game to edit the Mini-HUD/Spot Card or Radar position. Hold `Alt` to show the
+cursor, then left-drag the overlay; drag a Radar edge to resize it or scroll over the Radar to
+zoom (Ctrl+scroll opacity is not available because overlays do not take keyboard focus). Press
+`Alt+F3` or `Esc` to finish. Overlays return to click-through mode when editing ends.
+
+### KDE Plasma notes
+
+- **Default shortcut conflicts:** KDE Plasma binds `Alt+F3` (Window Operations Menu), `Alt+F2`
+  (KRunner), and ``Alt+` `` (Walk Through Windows of Current Application) in the compositor before
+  XWayland sees them, and Linux does not detect desktop shortcut conflicts yet. Rebind those
+  actions in the extension popup or in KDE System Settings → Keyboard → Shortcuts.
+- **Display scaling:** HUD placement and pointer hit-testing currently assume scale `1` (`100%`).
+  On scaled Wayland monitors (`125%`, `150%`, `200%`), overlays may appear oversized or shifted and
+  resize edges can be offset.
+- **Panels:** Only Hyprland bar reserved zones are subtracted from `work_area`; on KDE, dragging
+  the Mini-HUD can place it behind a panel.
 
 ## Wish history import
 

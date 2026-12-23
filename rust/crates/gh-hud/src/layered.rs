@@ -960,6 +960,18 @@ impl<'a> LayeredWindowCtx<'a> {
         self.sync_shared_flags();
     }
 
+    /// Ends an in-flight direct drag/resize (if any), releasing mouse capture and returning
+    /// the last rect. Used when edit mode is turned off mid-drag so the drag is not left stuck.
+    pub fn end_direct_drag(&mut self) -> Option<RectI32> {
+        let drag = self.inner.direct_drag.take()?;
+        self.inner.dragging.set(false);
+        // SAFETY: Releases our own mouse capture with zero handler borrow held.
+        unsafe {
+            let _ = ReleaseCapture();
+        }
+        Some(drag.last_rect)
+    }
+
     /// Updates `WDA_NONE` / `WDA_EXCLUDEFROMCAPTURE` immediately from the UI thread.
     pub fn set_capture_visible(&mut self, visible: bool) {
         self.inner
@@ -1440,6 +1452,9 @@ unsafe extern "system" fn layered_wnd_proc<H: LayeredHandler>(
                         unsafe {
                             let _ = ReleaseCapture();
                         }
+                        // Deliver the final drag end so the handler clears its live drag state
+                        // and persists the last rect instead of leaving a stale drag behind.
+                        with_handler_ctx(&state, hwnd, |h, ctx| h.on_drag_end(ctx, drag.last_rect));
                         return LRESULT(0);
                     }
                     let mut pt = POINT::default();

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Genshin-Helper
+GenericName=Genshin Impact Helper
+Comment=Map sync and navigation overlay for Genshin Impact
+Exec=GenshinHelper
+Icon=genshin-helper
+Terminal=false
+StartupNotify=false
+Categories=Game;
+Keywords=Genshin;HoYoLAB;map;overlay;

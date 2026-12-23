@@ -4,15 +4,22 @@
 //! shortcut: screen positions are assumed to equal Wayland layout coordinates, which holds for
 //! XWayland monitors at non-negative positions with scale 1; map through XWayland's output
 //! layout if HUDs show up shifted on other setups.
-//! shortcut: the surface is always click-through, so dragging HUDs in edit mode does not work on
-//! Linux yet; give it an input region and pointer handling when that is needed.
+//! Overlay surfaces are click-through except while their owner is in edit mode.
 
 use smithay_client_toolkit::compositor::{CompositorHandler, CompositorState, Region};
 use smithay_client_toolkit::output::{OutputHandler, OutputState};
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
-use smithay_client_toolkit::reexports::client::protocol::{wl_output, wl_shm, wl_surface};
+use smithay_client_toolkit::reexports::client::protocol::{
+    wl_output, wl_pointer, wl_seat, wl_shm, wl_surface,
+};
 use smithay_client_toolkit::reexports::client::{Connection, EventQueue, QueueHandle};
 use smithay_client_toolkit::registry::{ProvidesRegistryState, RegistryState};
+use smithay_client_toolkit::reexports::protocols::wp::relative_pointer::zv1::client::zwp_relative_pointer_v1::ZwpRelativePointerV1;
+use smithay_client_toolkit::seat::{
+    Capability, SeatHandler, SeatState,
+    pointer::{AxisScroll, BTN_LEFT, PointerEvent, PointerEventKind, PointerHandler},
+    relative_pointer::{RelativeMotionEvent, RelativePointerHandler, RelativePointerState},
+};
 use smithay_client_toolkit::shell::WaylandSurface;
 use smithay_client_toolkit::shell::wlr_layer::{
     Anchor, KeyboardInteractivity, Layer, LayerShell, LayerShellHandler, LayerSurface,
@@ -29,6 +36,16 @@ pub(crate) struct FrameRef<'a> {
     pub pm_rgba: &'a [u8],
     pub position: (i32, i32),
     pub alpha: u8,
+    pub edit_mode: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum PointerInput {
+    Press { position: (f64, f64) },
+    Motion { position: (f64, f64) },
+    Delta { dx: f64, dy: f64 },
+    Wheel { delta: i16 },
+    Release,
 }
 
 struct Placed {
@@ -36,6 +53,7 @@ struct Placed {
     output: wl_output::WlOutput,
     size: (i32, i32),
     margin: (i32, i32),
+    edit_mode: bool,
     // Kept alive until replaced so the compositor can finish reading it.
     _buffer: Option<Buffer>,
 }
@@ -47,8 +65,36 @@ struct State {
     layer_shell: LayerShell,
     shm: Shm,
     pool: SlotPool,
+    seat_state: SeatState,
+    relative_pointer_state: RelativePointerState,
+    pointer_seat: Option<wl_seat::WlSeat>,
+    pointer: Option<wl_pointer::WlPointer>,
+    relative_pointer: Option<ZwpRelativePointerV1>,
+    has_pointer_focus: bool,
+    left_button_down: bool,
+    pointer_events: Vec<PointerInput>,
     placed: Option<Placed>,
     configured: bool,
+}
+
+impl State {
+    fn cancel_pointer_drag(&mut self) {
+        self.has_pointer_focus = false;
+        if std::mem::take(&mut self.left_button_down) {
+            self.pointer_events.push(PointerInput::Release);
+        }
+    }
+
+    fn release_pointer(&mut self) {
+        if let Some(rel) = self.relative_pointer.take() {
+            rel.destroy();
+        }
+        if let Some(pointer) = self.pointer.take() {
+            pointer.release();
+        }
+        self.pointer_seat = None;
+        self.cancel_pointer_drag();
+    }
 }
 
 pub(crate) struct Presenter {
@@ -73,6 +119,14 @@ impl Presenter {
             layer_shell: LayerShell::bind(&globals, &qh).ok()?,
             pool: SlotPool::new(256 * 256 * 4, &shm).ok()?,
             shm,
+            seat_state: SeatState::new(&globals, &qh),
+            relative_pointer_state: RelativePointerState::bind(&globals, &qh),
+            pointer_seat: None,
+            pointer: None,
+            relative_pointer: None,
+            has_pointer_focus: false,
+            left_button_down: false,
+            pointer_events: Vec::new(),
             placed: None,
             configured: false,
         };
@@ -90,7 +144,12 @@ impl Presenter {
         let _ = self.queue.dispatch_pending(&mut self.state);
     }
 
+    pub fn take_pointer_events(&mut self) -> Vec<PointerInput> {
+        std::mem::take(&mut self.state.pointer_events)
+    }
+
     pub fn hide(&mut self) {
+        self.state.cancel_pointer_drag();
         if self.state.placed.take().is_some() {
             self.state.configured = false;
             let _ = self.conn.flush();
@@ -109,7 +168,9 @@ impl Presenter {
         if self.state.placed.as_ref().is_some_and(|p| p.output != output) {
             self.hide();
         }
-        if self.state.placed.is_none() && !self.create_surface(&output, size, margin) {
+        if self.state.placed.is_none()
+            && !self.create_surface(&output, size, margin, frame.edit_mode)
+        {
             return;
         }
         let Some(placed) = self.state.placed.as_mut() else { return };
@@ -117,6 +178,22 @@ impl Presenter {
             placed.layer.set_size(size.0 as u32, size.1 as u32);
             placed.size = size;
         }
+        if placed.edit_mode != frame.edit_mode {
+            if !frame.edit_mode {
+                self.state.cancel_pointer_drag();
+            }
+            let Some(placed) = self.state.placed.as_mut() else {
+                return;
+            };
+            if !Self::set_input_region(&self.state.compositor, &placed.layer, frame.edit_mode) {
+                self.hide();
+                return;
+            }
+            placed.edit_mode = frame.edit_mode;
+        }
+        let Some(placed) = self.state.placed.as_mut() else {
+            return;
+        };
         if placed.margin != margin {
             placed.layer.set_margin(margin.1, 0, 0, margin.0);
             placed.margin = margin;
@@ -138,7 +215,7 @@ impl Presenter {
         let _ = self.conn.flush();
     }
 
-    fn create_surface(&mut self, output: &wl_output::WlOutput, size: (i32, i32), margin: (i32, i32)) -> bool {
+    fn create_surface(&mut self, output: &wl_output::WlOutput, size: (i32, i32), margin: (i32, i32), edit_mode: bool) -> bool {
         let surface = self.state.compositor.create_surface(&self.qh);
         let layer = self.state.layer_shell.create_layer_surface(
             &self.qh,
@@ -153,13 +230,12 @@ impl Presenter {
         layer.set_keyboard_interactivity(KeyboardInteractivity::None);
         layer.set_size(size.0 as u32, size.1 as u32);
         layer.set_margin(margin.1, 0, 0, margin.0);
-        // An empty input region makes the overlay click-through.
-        if let Ok(region) = Region::new(&self.state.compositor) {
-            layer.set_input_region(Some(region.wl_region()));
+        if !Self::set_input_region(&self.state.compositor, &layer, edit_mode) {
+            return false;
         }
         layer.commit();
         self.state.configured = false;
-        self.state.placed = Some(Placed { layer, output: output.clone(), size, margin, _buffer: None });
+        self.state.placed = Some(Placed { layer, output: output.clone(), size, margin, edit_mode, _buffer: None });
         // The first buffer may only be attached after the compositor's first configure.
         while !self.state.configured {
             if self.queue.blocking_dispatch(&mut self.state).is_err() || self.state.placed.is_none() {
@@ -168,6 +244,24 @@ impl Presenter {
             }
         }
         true
+    }
+
+    fn set_input_region(
+        compositor: &CompositorState,
+        layer: &LayerSurface,
+        interactive: bool,
+    ) -> bool {
+        if interactive {
+            layer.set_input_region(None);
+            true
+        } else if let Ok(region) = Region::new(compositor) {
+            // An empty input region keeps normal HUD rendering click-through.
+            layer.set_input_region(Some(region.wl_region()));
+            true
+        } else {
+            eprintln!("Could not create an empty Wayland input region; keeping the overlay hidden");
+            false
+        }
     }
 
     /// The monitor whose layout rect contains `point`, and that monitor's top-left corner.
@@ -245,6 +339,8 @@ impl OutputHandler for State {
     fn output_destroyed(&mut self, _: &Connection, _: &QueueHandle<Self>, output: wl_output::WlOutput) {
         if self.placed.as_ref().is_some_and(|p| p.output == output) {
             self.placed = None;
+            self.configured = false;
+            self.cancel_pointer_drag();
         }
     }
 }
@@ -253,6 +349,8 @@ impl LayerShellHandler for State {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &LayerSurface) {
         // The compositor removed the surface (e.g. its monitor went away); recreate on next frame.
         self.placed = None;
+        self.configured = false;
+        self.cancel_pointer_drag();
     }
     fn configure(
         &mut self,
@@ -273,13 +371,156 @@ impl ShmHandler for State {
     }
 }
 
+impl SeatHandler for State {
+    fn seat_state(&mut self) -> &mut SeatState {
+        &mut self.seat_state
+    }
+
+    fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
+
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer && self.pointer.is_none() {
+            match self.seat_state.get_pointer(qh, &seat) {
+                Ok(pointer) => {
+                    self.relative_pointer = self
+                        .relative_pointer_state
+                        .get_relative_pointer(&pointer, qh)
+                        .ok();
+                    self.pointer_seat = Some(seat);
+                    self.pointer = Some(pointer);
+                }
+                Err(error) => eprintln!("Could not enable Wayland pointer input: {error}"),
+            }
+        }
+    }
+
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
+        if capability == Capability::Pointer && self.pointer_seat.as_ref() == Some(&seat) {
+            self.release_pointer();
+        }
+    }
+
+    fn remove_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, seat: wl_seat::WlSeat) {
+        if self.pointer_seat.as_ref() == Some(&seat) {
+            self.release_pointer();
+        }
+    }
+}
+
+impl PointerHandler for State {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
+        let Some(target) = self
+            .placed
+            .as_ref()
+            .filter(|placed| placed.edit_mode)
+            .map(|placed| placed.layer.wl_surface().clone())
+        else {
+            self.cancel_pointer_drag();
+            return;
+        };
+        let use_relative = self.relative_pointer.is_some();
+        for event in events.iter().filter(|event| event.surface == target) {
+            match &event.kind {
+                PointerEventKind::Enter { .. } => {
+                    self.has_pointer_focus = true;
+                }
+                PointerEventKind::Leave { .. } => {
+                    self.cancel_pointer_drag();
+                }
+                PointerEventKind::Press { button, .. } if *button == BTN_LEFT => {
+                    self.has_pointer_focus = true;
+                    self.left_button_down = true;
+                    self.pointer_events.push(PointerInput::Press {
+                        position: event.position,
+                    });
+                }
+                PointerEventKind::Motion { .. } if !use_relative => {
+                    self.pointer_events.push(PointerInput::Motion {
+                        position: event.position,
+                    });
+                }
+                PointerEventKind::Release { button, .. } if *button == BTN_LEFT => {
+                    if std::mem::take(&mut self.left_button_down) {
+                        self.pointer_events.push(PointerInput::Release);
+                    }
+                }
+                PointerEventKind::Axis { vertical, .. } => {
+                    let delta = axis_vertical_to_wheel_delta(vertical);
+                    if delta != 0 {
+                        self.pointer_events.push(PointerInput::Wheel { delta });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+impl RelativePointerHandler for State {
+    fn relative_pointer_motion(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &ZwpRelativePointerV1,
+        pointer: &wl_pointer::WlPointer,
+        event: RelativeMotionEvent,
+    ) {
+        if self.pointer.as_ref() != Some(pointer)
+            || !self.left_button_down
+            || !self.has_pointer_focus
+            || !self.placed.as_ref().is_some_and(|p| p.edit_mode)
+        {
+            return;
+        }
+        let (dx, dy) = event.delta;
+        if dx.is_finite() && dy.is_finite() && (dx != 0.0 || dy != 0.0) {
+            self.pointer_events.push(PointerInput::Delta { dx, dy });
+        }
+    }
+}
+
+/// Converts a merged Wayland vertical scroll event into Win32 `WM_MOUSEWHEEL` delta units
+/// (`+120` = one notch up / zoom in, `-120` = one notch down / zoom out).
+fn axis_vertical_to_wheel_delta(vertical: &AxisScroll) -> i16 {
+    if vertical.value120 != 0 {
+        (-i64::from(vertical.value120)).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+    } else if vertical.discrete != 0 {
+        (-i64::from(vertical.discrete).saturating_mul(120))
+            .clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16
+    } else if vertical.absolute != 0.0 && vertical.absolute.is_finite() {
+        (-vertical.absolute * 8.0)
+            .round()
+            .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+    } else {
+        0
+    }
+}
+
 delegate_registry!(State);
 
 impl ProvidesRegistryState for State {
     fn registry(&mut self) -> &mut RegistryState {
         &mut self.registry
     }
-    registry_handlers![OutputState];
+    registry_handlers![OutputState, SeatState];
 }
 
 smithay_client_toolkit::delegate_dispatch2!(State);
@@ -305,5 +546,157 @@ mod tests {
         assert!(rect_contains(monitor, (1919, 1079)));
         assert!(!rect_contains(monitor, (1920, 0)));
         assert!(!rect_contains(monitor, crate::layered::OFFSCREEN_TEST_OFFSET));
+    }
+
+    #[test]
+    fn converts_wayland_vertical_axis_to_win32_wheel_delta() {
+        // Scroll up is negative on Wayland and positive (+120) on Win32.
+        let hi_res = AxisScroll {
+            absolute: -15.0,
+            discrete: -1,
+            value120: -120,
+            ..AxisScroll::default()
+        };
+        assert_eq!(axis_vertical_to_wheel_delta(&hi_res), 120);
+
+        let discrete_only = AxisScroll {
+            absolute: 15.0,
+            discrete: 2,
+            ..AxisScroll::default()
+        };
+        assert_eq!(axis_vertical_to_wheel_delta(&discrete_only), -240);
+
+        let touchpad = AxisScroll {
+            absolute: -3.75,
+            ..AxisScroll::default()
+        };
+        assert_eq!(axis_vertical_to_wheel_delta(&touchpad), 30);
+
+        assert_eq!(axis_vertical_to_wheel_delta(&AxisScroll::default()), 0);
+        assert_eq!(
+            axis_vertical_to_wheel_delta(&AxisScroll {
+                absolute: f64::NAN,
+                ..AxisScroll::default()
+            }),
+            0
+        );
+    }
+
+    /// Live Wayland/KWin check (run against a real compositor or `kwin_wayland --virtual`):
+    /// `cargo test --manifest-path rust/Cargo.toml -p gh-hud live_wayland_presenter -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_wayland_presenter_binds_and_presents_on_compositor() {
+        let mut presenter = Presenter::connect("genshin-helper-smoke")
+            .expect("must connect to Wayland session with wlr-layer-shell");
+        println!(
+            "connected: outputs={} pointer={} relative_pointer={}",
+            presenter.state.outputs.outputs().count(),
+            presenter.state.pointer.is_some(),
+            presenter.state.relative_pointer.is_some(),
+        );
+        if presenter.state.pointer.is_some() {
+            assert!(
+                presenter.state.relative_pointer.is_some(),
+                "compositor with pointer must bind zwp_relative_pointer_manager_v1"
+            );
+        }
+
+        let frame_buf = vec![128u8; 320 * 200 * 4];
+        // Click-through initial show (tests initial configure + empty input region + shm attach).
+        presenter.show(&FrameRef {
+            width: 320,
+            height: 200,
+            pm_rgba: &frame_buf,
+            position: (100, 100),
+            alpha: 255,
+            edit_mode: false,
+        });
+        assert!(presenter.state.placed.is_some(), "surface must be placed");
+        assert!(presenter.state.configured, "surface must receive configure");
+
+        // Switch to edit mode (clears input region).
+        presenter.show(&FrameRef {
+            width: 320,
+            height: 200,
+            pm_rgba: &frame_buf,
+            position: (100, 100),
+            alpha: 220,
+            edit_mode: true,
+        });
+
+        // Simulate an in-flight drag, then move + resize + exit edit mode.
+        presenter.state.left_button_down = true;
+        presenter.state.has_pointer_focus = true;
+        let resized = vec![200u8; 400 * 240 * 4];
+        presenter.show(&FrameRef {
+            width: 400,
+            height: 240,
+            pm_rgba: &resized,
+            position: (180, 140),
+            alpha: 220,
+            edit_mode: true,
+        });
+        assert!(presenter.state.placed.is_some());
+
+        // Exiting edit mode must cancel the in-flight drag and emit Release.
+        presenter.show(&FrameRef {
+            width: 400,
+            height: 240,
+            pm_rgba: &resized,
+            position: (180, 140),
+            alpha: 255,
+            edit_mode: false,
+        });
+        assert_eq!(presenter.take_pointer_events(), vec![PointerInput::Release]);
+        assert!(!presenter.state.left_button_down);
+
+        // Hiding while a drag is active must also emit Release.
+        presenter.show(&FrameRef {
+            width: 400,
+            height: 240,
+            pm_rgba: &resized,
+            position: (180, 140),
+            alpha: 255,
+            edit_mode: true,
+        });
+        presenter.state.left_button_down = true;
+        presenter.state.has_pointer_focus = true;
+        presenter.hide();
+        assert_eq!(presenter.take_pointer_events(), vec![PointerInput::Release]);
+        assert!(presenter.state.placed.is_none());
+
+        // Roundtrip confirms KWin raised zero protocol errors on any request above.
+        presenter
+            .queue
+            .roundtrip(&mut presenter.state)
+            .expect("Wayland roundtrip must succeed without protocol errors");
+    }
+
+    /// Connect-only check against the real Wayland seat (never creates or shows any surface):
+    /// `cargo test --manifest-path rust/Cargo.toml -p gh-hud live_wayland_seat_probe -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_wayland_seat_probe_binds_relative_pointer() {
+        let mut presenter = Presenter::connect("genshin-helper-probe")
+            .expect("must connect to Wayland session with wlr-layer-shell");
+        println!(
+            "real seat probe: outputs={} pointer={} relative_pointer={}",
+            presenter.state.outputs.outputs().count(),
+            presenter.state.pointer.is_some(),
+            presenter.state.relative_pointer.is_some(),
+        );
+        assert!(
+            presenter.state.pointer.is_some(),
+            "real KWin session must expose wl_pointer"
+        );
+        assert!(
+            presenter.state.relative_pointer.is_some(),
+            "real KWin session must bind zwp_relative_pointer_v1"
+        );
+        presenter
+            .queue
+            .roundtrip(&mut presenter.state)
+            .expect("Wayland roundtrip must succeed without protocol errors");
     }
 }

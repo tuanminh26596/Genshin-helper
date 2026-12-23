@@ -177,8 +177,13 @@ def inspect_file(
         profile_re = re.compile(re.escape(profile.encode("utf-8")), re.I)
         checks.insert(0, ("local USERPROFILE path", profile_re))
 
-    if suffix not in BINARY_SKIP_AUTH_SUFFIXES and (
-        not artifact or suffix in SENSITIVE_TEXT_SUFFIXES
+    # Only scan textual files for cookie/token literals. Binary artifacts (executables,
+    # images, archives) routinely embed identifier keyword lists that trip this regex.
+    is_binary = b"\x00" in data[:8192]
+    if (
+        not is_binary
+        and suffix not in BINARY_SKIP_AUTH_SUFFIXES
+        and (not artifact or suffix in SENSITIVE_TEXT_SUFFIXES)
     ):
         checks.append(("secret cookie/token value", COOKIE_SECRET_VALUE))
 
